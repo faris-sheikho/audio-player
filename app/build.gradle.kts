@@ -1,6 +1,15 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+}
+
+// مفتاح التوقيع: يُقرأ من ملف خارج المشروع (لا يُرفع إلى GitHub أبدًا)
+// إذا لم يوجد الملف (جهاز آخر مثلًا) يبقى البناء العادي يعمل بدون توقيع إصدار
+val kp = Properties().apply {
+    val f = file(System.getProperty("user.home") + "/keys/audio-player.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
 }
 
 android {
@@ -19,12 +28,24 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        create("release") {
+            if (!kp.isEmpty) {
+                storeFile = file(kp.getProperty("storeFile"))
+                storePassword = kp.getProperty("storePassword")
+                keyAlias = kp.getProperty("keyAlias")
+                keyPassword = kp.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
             optimization {
                 enable = true
                 packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
             }
+            if (!kp.isEmpty) signingConfig = signingConfigs.getByName("release")
         }
     }
     compileOptions {

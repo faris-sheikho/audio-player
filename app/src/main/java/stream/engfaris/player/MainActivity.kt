@@ -7,6 +7,7 @@ import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
 import android.provider.DocumentsContract
+import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -59,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -79,6 +81,30 @@ class MainActivity : ComponentActivity() {
     private var fu: ListenableFuture<MediaController>? = null
     private var ctl by mutableStateOf<MediaController?>(null)
 
+    // ملف وصل من تطبيق آخر (فتح بواسطة / مشاركة)
+    private var ext by mutableStateOf<Uri?>(null)
+
+    private fun take(i: Intent?) {
+        val u = when (i?.action) {
+            Intent.ACTION_VIEW -> i.data
+            Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(i, Intent.EXTRA_STREAM, Uri::class.java)
+            else -> null
+        }
+        if (u != null) ext = u
+    }
+
+    override fun onNewIntent(i: Intent) {
+        super.onNewIntent(i)
+        setIntent(i)
+        take(i)
+    }
+
+    private fun nameOf(u: Uri): String = runCatching {
+        contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    }.getOrNull()?.substringBeforeLast('.') ?: (u.lastPathSegment ?: "")
+
     private fun lst(u: Uri?): List<DocumentFile> = runCatching {
         u?.let { DocumentFile.fromTreeUri(this, it) }
             ?.listFiles()
@@ -98,6 +124,7 @@ class MainActivity : ComponentActivity() {
         val tr = android.graphics.Color.TRANSPARENT
         enableEdgeToEdge(SystemBarStyle.dark(tr), SystemBarStyle.dark(tr))
         super.onCreate(s)
+        if (s == null) take(intent)
         val sp = getSharedPreferences("p", MODE_PRIVATE)
         val s0 = sp.getString("fs", null) ?: sp.getString("f", null) ?: ""
 
@@ -118,6 +145,7 @@ class MainActivity : ComponentActivity() {
                 var fv by remember { mutableStateOf(sp.getStringSet("fv", emptySet())?.toSet() ?: emptySet()) }
                 var hd by remember { mutableStateOf(sp.getStringSet("hd", emptySet())?.toSet() ?: emptySet()) }
                 var rv by remember { mutableStateOf(0) }
+                var ex by remember { mutableStateOf(false) }
                 var mn by remember { mutableStateOf<Uri?>(null) }
                 var rn by remember { mutableStateOf<DocumentFile?>(null) }
                 var rt by remember { mutableStateOf("") }
@@ -186,6 +214,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 fun mark() {
+                    if (ex) return  // ملف خارجي: إذنه مؤقت، فلا نحفظه للمتابعة
                     val u = v ?: return
                     lv = u.toString()
                     lnm = nm
@@ -201,6 +230,7 @@ class MainActivity : ComponentActivity() {
 
                 fun startL(l: List<DocumentFile>, i: Int, p: Long = 0L) {
                     val x = ctl ?: return
+                    ex = false
                     x.setMediaItems(l.map { mi(it) }, i, p)
                     x.prepare()
                     x.play()
@@ -214,6 +244,7 @@ class MainActivity : ComponentActivity() {
 
                 fun resume() {
                     val u = lv ?: return
+                    ex = false
                     lf?.toUri()?.let { x -> if (x in fs) { f = x; fav = false } }
                     val l = lst(lf?.toUri())
                     val i = l.indexOfFirst { it.uri.toString() == u }
@@ -310,6 +341,31 @@ class MainActivity : ComponentActivity() {
                     focusedPlaceholderColor = DM, unfocusedPlaceholderColor = DM,
                     cursorColor = AC
                 )
+
+                // تشغيل الملف القادم من "فتح بواسطة" أو "مشاركة"
+                LaunchedEffect(c, ext) {
+                    val u = ext
+                    val x = c
+                    if (u != null && x != null) {
+                        x.setMediaItem(
+                            MediaItem.Builder()
+                                .setUri(u)
+                                .setMediaId(u.toString())
+                                .setMediaMetadata(MediaMetadata.Builder().setTitle(nameOf(u)).build())
+                                .build()
+                        )
+                        x.prepare()
+                        x.play()
+                        ex = true
+                        pf = null
+                        a = null
+                        b = null
+                        cn = 0
+                        sh = true
+                        ti++
+                        ext = null
+                    }
+                }
 
                 LaunchedEffect(c, rp) { c?.repeatMode = RPM[rp] }
                 LaunchedEffect(c, spd) { c?.setPlaybackSpeed(spd) }
@@ -722,10 +778,8 @@ class MainActivity : ComponentActivity() {
 
                         // ٢) نافذة شاشة العرض
                         if (v != null) {
-                            Win(nm.ifBlank { "شاشة العرض" }, actions = {
-                                IconBtn(I_FULL, sz = 32) { full(true) }
-                                IconBtn(I_X, sz = 32) { close() }
-                            }) {
+                            // بلا شريط عنوان: الاسم والتكبير والإغلاق تظهر داخل الفيديو عند الضغط
+                            Win(null) {
                                 Plr(
                                     Modifier
                                         .fillMaxWidth()

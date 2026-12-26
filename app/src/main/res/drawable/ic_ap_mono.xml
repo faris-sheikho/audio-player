@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+  <!-- النسخة الأحادية: يلوّنها النظام بلون الخلفية -->
+  <path android:pathData="M40,34h28a7,7 0 0 1 7,7v26a7,7 0 0 1 -7,7h-28a7,7 0 0 1 -7,-7v-26a7,7 0 0 1 7,-7z" android:strokeColor="#FF000000" android:strokeWidth="3"/>
+  <group android:translateX="-3.3" android:translateY="0.5">
+    <path android:pathData="M48,44.5c0,-2.4 2.6,-3.8 4.6,-2.6l14.6,9c1.9,1.2 1.9,4 0,5.2l-14.6,9c-2,1.2 -4.6,-0.2 -4.6,-2.6z" android:fillColor="#FF000000"/>
+  </group>
+</vector>

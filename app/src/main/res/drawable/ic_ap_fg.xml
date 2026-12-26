@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+  <!-- ظل اللوح -->
+  <path android:pathData="M40,35.5h28a8,8 0 0 1 8,8v26a8,8 0 0 1 -8,8h-28a8,8 0 0 1 -8,-8v-26a8,8 0 0 1 8,-8z" android:fillColor="#000000" android:fillAlpha="0.28"/>
+  <!-- اللوح الزجاجي -->
+  <path android:pathData="M40,33h28a8,8 0 0 1 8,8v26a8,8 0 0 1 -8,8h-28a8,8 0 0 1 -8,-8v-26a8,8 0 0 1 8,-8z" android:strokeColor="#73FFFFFF" android:strokeWidth="1.2"><aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="0" android:startY="33" android:endX="0" android:endY="75" android:startColor="#52FFFFFF" android:endColor="#1AFFFFFF"/></aapt:attr></path>
+  <path android:pathData="M40,33h28a8,8 0 0 1 8,8v1h-44v-1a8,8 0 0 1 8,-8z" android:fillColor="#1FFFFFFF"/>
+  <!-- مثلث التشغيل بأزرق ويندوز ١١ -->
+  <group android:translateX="-3.3" android:translateY="0.5">
+    <path android:pathData="M48,44.5c0,-2.4 2.6,-3.8 4.6,-2.6l14.6,9c1.9,1.2 1.9,4 0,5.2l-14.6,9c-2,1.2 -4.6,-0.2 -4.6,-2.6z"><aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="48" android:startY="41" android:endX="68" android:endY="67" android:startColor="#FF8FDCFF" android:endColor="#FF3FA9E6"/></aapt:attr></path>
+  </group>
+</vector>

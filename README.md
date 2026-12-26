@@ -1,4 +1,4 @@
-# Faris Player
+# Audio Player
 
 A privacy-first Android media player built with **Kotlin**, **Jetpack Compose** and **Media3 (ExoPlayer)**.
 
@@ -20,7 +20,10 @@ A privacy-first Android media player built with **Kotlin**, **Jetpack Compose** 
 - **Resume** from the exact second you stopped
 - Playback speed (0.75× – 2×), double-tap seek (5/10 s), fullscreen on rotation
 - Search by name, video + audio support
-- Three themes: dark, dim, light
+- **Windows 11 inspired design**: glass windows, Fluent icons, Tajawal font
+- **Favorites** tab for quick access across folders
+- **File actions** (long-press or ⋮ menu): rename, hide from list, delete from phone
+- Localized app name (English / Arabic)
 
 ## Privacy & security
 - No broad storage permission: uses the **Storage Access Framework** — the app sees only the folders you choose

@@ -1,9 +1,14 @@
 package stream.engfaris.player
 
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -19,20 +24,21 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,6 +47,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,10 +70,21 @@ import androidx.media3.session.SessionToken
 import androidx.media3.ui.PlayerView
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.delay
+import kotlin.math.atan2
 
 class MainActivity : ComponentActivity() {
     private var fu: ListenableFuture<MediaController>? = null
     private var ctl by mutableStateOf<MediaController?>(null)
+
+    // حساس التسارع لميلان الماء: يعمل فقط والتطبيق ظاهر
+    private var sm: SensorManager? = null
+    private val sl = object : SensorEventListener {
+        override fun onSensorChanged(e: SensorEvent) {
+            val a = Math.toDegrees(atan2(e.values[0].toDouble(), e.values[1].toDouble())).toFloat()
+            TILT.floatValue += (a.coerceIn(-35f, 35f) - TILT.floatValue) * 0.15f
+        }
+        override fun onAccuracyChanged(s: Sensor?, a: Int) {}
+    }
 
     private fun lst(u: Uri?): List<DocumentFile> = runCatching {
         u?.let { DocumentFile.fromTreeUri(this, it) }
@@ -78,12 +96,18 @@ class MainActivity : ComponentActivity() {
             ?.sortedBy { it.name }
     }.getOrNull() ?: emptyList()
 
+    // ملفات المفضلة: نتجاهل ما حُذف أو أُزيل مجلده
+    private fun favs(s: Set<String>): List<DocumentFile> = s.mapNotNull { x ->
+        runCatching { DocumentFile.fromSingleUri(this, x.toUri())?.takeIf { it.exists() } }.getOrNull()
+    }.sortedBy { it.name }
+
     override fun onCreate(s: Bundle?) {
-        enableEdgeToEdge()
+        val tr = android.graphics.Color.TRANSPARENT
+        enableEdgeToEdge(SystemBarStyle.dark(tr), SystemBarStyle.dark(tr))
         super.onCreate(s)
+        sm = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
         val sp = getSharedPreferences("p", MODE_PRIVATE)
         val s0 = sp.getString("fs", null) ?: sp.getString("f", null) ?: ""
-        P = TH[sp.getInt("th", 0).coerceIn(0, 2)]
 
         val tk = SessionToken(this, ComponentName(this, PlaybackService::class.java))
         fu = MediaController.Builder(this, tk).buildAsync().also { x ->
@@ -91,19 +115,15 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            LaunchedEffect(P) {
-                val x = android.graphics.Color.TRANSPARENT
-                val y = if (P.lt) SystemBarStyle.light(x, x) else SystemBarStyle.dark(x)
-                enableEdgeToEdge(y, y)
-            }
             MaterialTheme(
-                colorScheme = if (P.lt)
-                    lightColorScheme(primary = P.ac, background = P.bg, surface = P.c1)
-                else
-                    darkColorScheme(primary = P.ac, background = P.bg, surface = P.c1)
+                colorScheme = darkColorScheme(primary = AC, background = BG, surface = Color(0xFF2A1A0E)),
+                typography = TY
             ) {
+              CompositionLocalProvider(LocalTextStyle provides TextStyle(fontFamily = TJ)) {
                 var fs by remember { mutableStateOf(s0.split("\n").filter { it.isNotBlank() }.map { it.toUri() }) }
                 var f by remember { mutableStateOf(fs.firstOrNull()) }
+                var fav by remember { mutableStateOf(false) }
+                var fv by remember { mutableStateOf(sp.getStringSet("fv", emptySet())?.toSet() ?: emptySet()) }
                 var pf by remember { mutableStateOf<Uri?>(null) }
                 var v by remember { mutableStateOf<Uri?>(null) }
                 var nm by remember { mutableStateOf("") }
@@ -143,6 +163,12 @@ class MainActivity : ComponentActivity() {
                     sp.edit().putString("fs", n.joinToString("\n")).apply()
                 }
 
+                fun tf() {
+                    val u = v?.toString() ?: return
+                    fv = if (u in fv) fv - u else fv + u
+                    sp.edit().putStringSet("fv", HashSet(fv)).apply()
+                }
+
                 fun mark() {
                     val u = v ?: return
                     lv = u.toString()
@@ -172,7 +198,7 @@ class MainActivity : ComponentActivity() {
 
                 fun resume() {
                     val u = lv ?: return
-                    lf?.toUri()?.let { x -> if (x in fs) f = x }
+                    lf?.toUri()?.let { x -> if (x in fs) { f = x; fav = false } }
                     val l = lst(lf?.toUri())
                     val i = l.indexOfFirst { it.uri.toString() == u }
                     if (i >= 0) {
@@ -240,6 +266,7 @@ class MainActivity : ComponentActivity() {
                         contentResolver.takePersistableUriPermission(d, Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         if (d !in fs) save(fs + d)
                         f = d
+                        fav = false
                     }
                 }
 
@@ -249,9 +276,17 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                val q = remember(f) { lst(f) }
+                val q = remember(f, fav, fv) { if (fav) favs(fv) else lst(f) }
                 val qf = if (sq.isBlank()) q else q.filter { it.name?.contains(sq, ignoreCase = true) == true }
-                val fn = ns.getOrNull(fs.indexOf(f)) ?: ""
+                val fn = if (fav) "المفضلة" else ns.getOrNull(fs.indexOf(f)) ?: ""
+
+                val tfc = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = CR, unfocusedTextColor = CR,
+                    focusedBorderColor = CR, unfocusedBorderColor = CR.copy(alpha = 0.5f),
+                    focusedLabelColor = CR, unfocusedLabelColor = CR.copy(alpha = 0.7f),
+                    focusedPlaceholderColor = CR.copy(alpha = 0.6f), unfocusedPlaceholderColor = CR.copy(alpha = 0.6f),
+                    cursorColor = CR
+                )
 
                 LaunchedEffect(c, rp) { c?.repeatMode = RPM[rp] }
                 LaunchedEffect(c, spd) { c?.setPlaybackSpeed(spd) }
@@ -355,12 +390,12 @@ class MainActivity : ComponentActivity() {
                 if (cf) {
                     AlertDialog(
                         onDismissRequest = { cf = false },
-                        containerColor = P.c1,
-                        title = { Text("إزالة المجلد", color = P.tx) },
+                        containerColor = Color(0xFF2A1A0E),
+                        title = { Text("إزالة المجلد", color = CR) },
                         text = {
                             Text(
                                 "هل أنت متأكد من إزالة مجلد «$fn» من التطبيق؟\nالملفات نفسها لن تُحذف من هاتفك.",
-                                color = P.dm
+                                color = CR.copy(alpha = 0.75f)
                             )
                         },
                         confirmButton = {
@@ -379,7 +414,7 @@ class MainActivity : ComponentActivity() {
                             }) { Text("إزالة", color = RD) }
                         },
                         dismissButton = {
-                            TextButton(onClick = { cf = false }) { Text("إلغاء", color = P.tx) }
+                            TextButton(onClick = { cf = false }) { Text("إلغاء", color = CR) }
                         }
                     )
                 }
@@ -401,7 +436,8 @@ class MainActivity : ComponentActivity() {
                                 verticalArrangement = Arrangement.Center,
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                Text("🎵", fontSize = 48.sp)
+                                Glyph(G_NOTE, CR, Modifier.size(48.dp), w = 1.6f)
+                                Spacer(Modifier.height(8.dp))
                                 Text(
                                     nm,
                                     color = Color.White,
@@ -523,8 +559,8 @@ class MainActivity : ComponentActivity() {
                                             },
                                             valueRange = 0f..dur.coerceAtLeast(1).toFloat(),
                                             colors = SliderDefaults.colors(
-                                                thumbColor = P.ac,
-                                                activeTrackColor = P.ac,
+                                                thumbColor = AC,
+                                                activeTrackColor = AC,
                                                 inactiveTrackColor = Color.White.copy(alpha = 0.3f)
                                             ),
                                             modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
@@ -543,266 +579,284 @@ class MainActivity : ComponentActivity() {
                     Column(
                         Modifier
                             .fillMaxSize()
-                            .background(P.bg)
+                            .woodBg()
                             .systemBarsPadding()
                             .padding(horizontal = 14.dp)
                     ) {
+                        // ١) الأقسام: المجلدات + المفضلة، ثم إضافة وإزالة
                         Row(
-                            Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                            Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                "Faris Player",
-                                color = P.tx,
-                                fontSize = 20.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.weight(1f)
+                            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
+                                fs.forEachIndexed { i, u ->
+                                    Tab(ns[i], u == f && !fav, i + 1f) { f = u; fav = false; sq = "" }
+                                }
+                                Tab("مفضلة", fav, 9f) { fav = true; sq = "" }
+                            }
+                            Glyph(
+                                G_PLUS, CR,
+                                Modifier.padding(start = 6.dp).size(38.dp).clip(CircleShape)
+                                    .clickable { p.launch(null) }.padding(8.dp)
                             )
-                            Pill(THN[TH.indexOf(P)], false, true) {
-                                val i = (TH.indexOf(P) + 1) % TH.size
-                                P = TH[i]
-                                sp.edit().putInt("th", i).apply()
+                            if (f != null && !fav) {
+                                Glyph(
+                                    G_DEL, RD,
+                                    Modifier.size(38.dp).clip(CircleShape)
+                                        .clickable { cf = true }.padding(8.dp),
+                                    w = 1.8f
+                                )
                             }
                         }
-
-                        Row(Modifier.horizontalScroll(rememberScrollState())) {
-                            fs.forEachIndexed { i, u -> Pill(ns[i], u == f, true) { f = u; sq = "" } }
-                            Pill("＋ مجلد", false, true) { p.launch(null) }
-                        }
-                        Spacer(Modifier.height(8.dp))
 
                         if (v == null && lv != null) {
-                            Frame(pd = 6) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        "\u23EF\uFE0F تابع: $lnm",
-                                        color = P.tx,
-                                        fontSize = 13.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clip(CircleShape)
-                                            .clickable { resume() }
-                                            .padding(8.dp)
-                                    )
-                                    Text(tm(lps / 1000), color = P.ac, fontSize = 12.sp)
-                                    Text(
-                                        "✕",
-                                        color = P.dm,
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .clickable {
-                                                lv = null
-                                                sp.edit().remove("lv").apply()
-                                            }
-                                            .padding(8.dp)
-                                    )
-                                }
+                            Row(
+                                Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                                    .slab(WB, 21f, bw = 5.dp)
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "تابع: $lnm",
+                                    color = DK,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(CircleShape)
+                                        .clickable { resume() }
+                                        .padding(8.dp)
+                                )
+                                Text(tm(lps / 1000), color = DM, fontSize = 12.sp)
+                                Text(
+                                    "✕",
+                                    color = DM,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            lv = null
+                                            sp.edit().remove("lv").apply()
+                                        }
+                                        .padding(8.dp)
+                                )
                             }
-                            Spacer(Modifier.height(8.dp))
+                            Spacer(Modifier.height(6.dp))
                         }
 
+                        // ٢) شاشة العرض داخل إطار لحاء
                         if (v != null) {
-                            Plr(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .aspectRatio(16f / 9f)
-                                    .clip(RoundedCornerShape(18.dp))
+                            Box(
+                                Modifier.fillMaxWidth()
+                                    .slab(seed = 31f, bw = 8.dp, rad = 12.dp, inner = false)
+                                    .padding(8.dp)
+                            ) {
+                                Plr(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(16f / 9f)
+                                        .clip(RoundedCornerShape(6.dp))
+                                )
+                            }
+                            Spacer(Modifier.height(6.dp))
+                        }
+
+                        // ٣) شريط الخيارات: أزرار الماء
+                        Row(
+                            Modifier.fillMaxWidth().padding(top = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            WaterBtn(S_REP, rp != 0, listOf("", "1", "∞")[rp], i = 0) {
+                                rp = (rp + 1) % 3
+                                sp.edit().putInt("rp", rp).apply()
+                            }
+                            WaterBtn(S_TMR, k > 0 || o, if (k > 0) tm(k) else "", i = 1) {
+                                if (k > 0) {
+                                    k = 0
+                                    ctl?.volume = 1f
+                                } else o = !o
+                            }
+                            WaterBtn(
+                                S_AB, a != null,
+                                when {
+                                    a != null && b != null -> "A-B"
+                                    a != null -> "A"
+                                    else -> ""
+                                },
+                                i = 2
+                            ) {
+                                val m = ctl
+                                if (m != null && v != null) {
+                                    val ax = a
+                                    when {
+                                        ax == null -> { a = m.currentPosition.toInt(); b = null; cn = 0 }
+                                        b == null -> if (m.currentPosition > ax) { b = m.currentPosition.toInt(); cn = 0 }
+                                        else -> { a = null; b = null; cn = 0 }
+                                    }
+                                }
+                            }
+                            WaterBtn(
+                                S_MEM, nx != 0,
+                                when {
+                                    nx == 0 -> ""
+                                    a != null && b != null -> "${cn + 1}/$nx"
+                                    else -> "×$nx"
+                                },
+                                i = 3
+                            ) {
+                                nx = CNT[(CNT.indexOf(nx) + 1) % CNT.size]
+                                cn = 0
+                            }
+                            WaterBtn(
+                                S_SPD, spd != 1f,
+                                if (spd != 1f) SPN[SPD.indexOf(spd).coerceAtLeast(0)] else "",
+                                i = 4
+                            ) {
+                                spd = SPD[(SPD.indexOf(spd) + 1) % SPD.size]
+                                sp.edit().putFloat("spd", spd).apply()
+                            }
+                            val isF = v?.toString()?.let { it in fv } == true
+                            WaterBtn(S_FAV, isF, "", filled = isF, i = 5) { tf() }
+                        }
+
+                        // اختيار مدة المؤقت
+                        if (o && k == 0) {
+                            Row(Modifier.padding(top = 4.dp).horizontalScroll(rememberScrollState())) {
+                                listOf(15, 30, 60, 90).forEachIndexed { j, m ->
+                                    Tab("$m د", false, 40f + j) { k = m * 60; o = false }
+                                }
+                            }
+                            Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                OutlinedTextField(
+                                    value = t,
+                                    onValueChange = { t = it.filter { ch -> ch.isDigit() } },
+                                    label = { Text("مدة أخرى بالدقائق") },
+                                    singleLine = true,
+                                    colors = tfc,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Tab("ابدأ", true, 50f) {
+                                    k = (t.toIntOrNull() ?: 0) * 60
+                                    o = false
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+
+                        // ٤) قائمة الملفات
+                        if (f != null || fav) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    fn,
+                                    color = CR,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    if (sq.isBlank()) "${q.size} ملف" else "${qf.size} من ${q.size}",
+                                    color = CR.copy(alpha = 0.65f),
+                                    fontSize = 12.sp
+                                )
+                                Glyph(
+                                    G_FIND, CR,
+                                    Modifier.padding(start = 4.dp).size(36.dp).clip(CircleShape)
+                                        .clickable {
+                                            so = !so
+                                            if (!so) sq = ""
+                                        }
+                                        .padding(8.dp)
+                                )
+                            }
+                            if (so) {
+                                OutlinedTextField(
+                                    value = sq,
+                                    onValueChange = { sq = it },
+                                    placeholder = { Text("ابحث باسم المقطع") },
+                                    singleLine = true,
+                                    colors = tfc,
+                                    trailingIcon = {
+                                        Text(
+                                            "✕",
+                                            color = CR,
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .clickable { sq = ""; so = false }
+                                                .padding(8.dp)
+                                        )
+                                    },
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                                )
+                            }
+                            if (fav && q.isEmpty()) {
+                                Text(
+                                    "شغّل مقطعًا ثم اضغط زر القلب ليُضاف هنا",
+                                    color = CR.copy(alpha = 0.75f),
+                                    modifier = Modifier.padding(top = 12.dp)
+                                )
+                            }
+                            LazyColumn(
+                                Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                contentPadding = PaddingValues(top = 6.dp, bottom = 10.dp)
+                            ) {
+                                itemsIndexed(qf) { j, x ->
+                                    val on = x.uri == v
+                                    val isA = x.type?.startsWith("audio/") == true
+                                    Row(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .slab(if (on) WC else WB, 60f + j)
+                                            .clickable { startL(q, q.indexOf(x)) }
+                                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Glyph(
+                                            if (isA) G_NOTE else G_PLAY, IC,
+                                            Modifier.size(18.dp),
+                                            filled = !isA
+                                        )
+                                        Spacer(Modifier.width(10.dp))
+                                        Text(
+                                            x.name?.substringBeforeLast('.') ?: "",
+                                            color = DK,
+                                            fontSize = 14.sp,
+                                            fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            Text(
+                                "اضغط زر «+» في الأعلى واختر مجلدًا فيه فيديوهات أو صوتيات",
+                                color = CR.copy(alpha = 0.8f)
                             )
-                            Spacer(Modifier.height(8.dp))
                         }
-
-                        Frame(pd = 6) {
-                            Row(Modifier.horizontalScroll(rememberScrollState())) {
-                                Pill(
-                                    listOf("\u27A1\uFE0F بلا تكرار", "🔂 المقطع", "🔁 القائمة")[rp],
-                                    rp != 0, true
-                                ) {
-                                    rp = (rp + 1) % 3
-                                    sp.edit().putInt("rp", rp).apply()
-                                }
-                                Pill(
-                                    if (k > 0) "⏳ ${tm(k)} \u2716\uFE0F" else "\u23F1\uFE0F مؤقت",
-                                    k > 0 || o, true
-                                ) {
-                                    if (k > 0) {
-                                        k = 0
-                                        ctl?.volume = 1f
-                                    } else o = !o
-                                }
-                                Pill("\u26A1\uFE0F ${SPN[SPD.indexOf(spd).coerceAtLeast(0)]}", spd != 1f, true) {
-                                    spd = SPD[(SPD.indexOf(spd) + 1) % SPD.size]
-                                    sp.edit().putFloat("spd", spd).apply()
-                                }
-                                if (v != null) {
-                                    Pill(
-                                        a?.let { "\uD83C\uDD70\uFE0F ${tm(it / 1000)}" } ?: "\uD83C\uDD70\uFE0F",
-                                        a != null, true
-                                    ) {
-                                        ctl?.let {
-                                            a = it.currentPosition.toInt()
-                                            b = null
-                                            cn = 0
-                                        }
-                                    }
-                                    Pill(
-                                        b?.let { "\uD83C\uDD71\uFE0F ${tm(it / 1000)}" } ?: "\uD83C\uDD71\uFE0F",
-                                        b != null, true
-                                    ) {
-                                        val x = a
-                                        ctl?.let {
-                                            if (x != null && it.currentPosition > x) {
-                                                b = it.currentPosition.toInt()
-                                                cn = 0
-                                            }
-                                        }
-                                    }
-                                    Pill(
-                                        when {
-                                            nx == 0 -> "🕌 ×∞"
-                                            a != null && b != null -> "🕌 ${cn + 1}/$nx"
-                                            else -> "🕌 ×$nx"
-                                        },
-                                        nx != 0, true
-                                    ) {
-                                        nx = CNT[(CNT.indexOf(nx) + 1) % CNT.size]
-                                        cn = 0
-                                    }
-                                    if (a != null) Pill("\u2716\uFE0F A-B", false, true) { a = null; b = null; cn = 0 }
-                                }
-                            }
-                            if (o && k == 0) {
-                                Row(Modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState())) {
-                                    listOf(15, 30, 60, 90).forEach { m ->
-                                        Pill("$m د", false, true) { k = m * 60; o = false }
-                                    }
-                                }
-                                Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    OutlinedTextField(
-                                        value = t,
-                                        onValueChange = { t = it.filter { ch -> ch.isDigit() } },
-                                        label = { Text("مدة أخرى بالدقائق") },
-                                        singleLine = true,
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Pill("ابدأ", true, true) {
-                                        k = (t.toIntOrNull() ?: 0) * 60
-                                        o = false
-                                    }
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(8.dp))
-
-                        Frame(Modifier.weight(1f), pd = 10) {
-                            if (f != null) {
-                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        fn,
-                                        color = P.tx,
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Text(
-                                        if (sq.isBlank()) "${q.size} ملف" else "${qf.size} من ${q.size}",
-                                        color = P.dm,
-                                        fontSize = 12.sp
-                                    )
-                                    Text(
-                                        "🔍",
-                                        fontSize = 15.sp,
-                                        modifier = Modifier
-                                            .padding(start = 4.dp)
-                                            .clip(CircleShape)
-                                            .clickable {
-                                                so = !so
-                                                if (!so) sq = ""
-                                            }
-                                            .padding(8.dp)
-                                    )
-                                    Text(
-                                        "إزالة المجلد",
-                                        color = RD,
-                                        fontSize = 12.sp,
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .clickable { cf = true }
-                                            .padding(8.dp)
-                                    )
-                                }
-                                if (so) {
-                                    OutlinedTextField(
-                                        value = sq,
-                                        onValueChange = { sq = it },
-                                        placeholder = { Text("ابحث باسم المقطع") },
-                                        singleLine = true,
-                                        trailingIcon = {
-                                            Text(
-                                                "✕",
-                                                color = P.dm,
-                                                modifier = Modifier
-                                                    .clip(CircleShape)
-                                                    .clickable { sq = ""; so = false }
-                                                    .padding(8.dp)
-                                            )
-                                        },
-                                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
-                                    )
-                                }
-                                LazyColumn(Modifier.weight(1f)) {
-                                    items(qf) { x ->
-                                        val on = x.uri == v
-                                        val isA = x.type?.startsWith("audio/") == true
-                                        Row(
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .padding(vertical = 2.dp)
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .background(if (on) P.c2 else Color.Transparent)
-                                                .clickable { startL(q, q.indexOf(x)) }
-                                                .padding(8.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Box(
-                                                Modifier
-                                                    .size(32.dp)
-                                                    .clip(CircleShape)
-                                                    .background(if (on) P.ac else P.c2),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Text(
-                                                    if (isA) "🎵" else "\u25B6\uFE0E",
-                                                    color = if (on) P.on else P.ac,
-                                                    fontSize = 12.sp
-                                                )
-                                            }
-                                            Spacer(Modifier.width(10.dp))
-                                            Text(
-                                                x.name?.substringBeforeLast('.') ?: "",
-                                                color = if (on) P.ac else P.tx,
-                                                fontSize = 14.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                        }
-                                    }
-                                }
-                            } else {
-                                Text("اضغط «＋ مجلد» واختر مجلدًا فيه فيديوهات أو صوتيات", color = P.dm)
-                            }
-                        }
-                        Spacer(Modifier.height(8.dp))
                     }
                 }
+              }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        sm?.let { m ->
+            m.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { m.registerListener(sl, it, SensorManager.SENSOR_DELAY_UI) }
+        }
+    }
+
+    override fun onPause() {
+        sm?.unregisterListener(sl)
+        super.onPause()
     }
 
     override fun onDestroy() {

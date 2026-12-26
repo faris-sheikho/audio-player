@@ -1,36 +1,43 @@
 package stream.engfaris.player
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
+import androidx.compose.material3.Typography
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import java.util.Locale
 
-data class Pal(
-    val bg: Color, val c1: Color, val c2: Color,
-    val tx: Color, val dm: Color, val ac: Color,
-    val on: Color, val lt: Boolean
+// خط تجوّل
+val TJ = FontFamily(
+    Font(R.font.tajawal_regular, FontWeight.Normal),
+    Font(R.font.tajawal_bold, FontWeight.Bold)
 )
 
-val DARK = Pal(
-    Color(0xFF0E1116), Color(0xFF181C23), Color(0xFF232833),
-    Color.White, Color(0xFF8A93A3), Color(0xFF2DD4BF),
-    Color(0xFF0E1116), false
-)
-val DIM = Pal(
-    Color(0xFF2A2F3A), Color(0xFF353B48), Color(0xFF444B59),
-    Color.White, Color(0xFFB4BCCA), Color(0xFF5EEAD4),
-    Color(0xFF1B1F27), false
-)
-val LIGHT = Pal(
-    Color(0xFFF2F4F7), Color.White, Color(0xFFE5E9EF),
-    Color(0xFF14171C), Color(0xFF6B7280), Color(0xFF0D9488),
-    Color.White, true
-)
-val TH = listOf(DARK, DIM, LIGHT)
-val THN = listOf("🌙 داكن", "🌗 وسط", "\u2600\uFE0F فاتح")
-val RD = Color(0xFFEF4444)
+val TY = Typography().let { d ->
+    Typography(
+        titleLarge = d.titleLarge.copy(fontFamily = TJ),
+        titleMedium = d.titleMedium.copy(fontFamily = TJ),
+        titleSmall = d.titleSmall.copy(fontFamily = TJ),
+        headlineSmall = d.headlineSmall.copy(fontFamily = TJ),
+        bodyLarge = d.bodyLarge.copy(fontFamily = TJ),
+        bodyMedium = d.bodyMedium.copy(fontFamily = TJ),
+        bodySmall = d.bodySmall.copy(fontFamily = TJ),
+        labelLarge = d.labelLarge.copy(fontFamily = TJ),
+        labelMedium = d.labelMedium.copy(fontFamily = TJ),
+        labelSmall = d.labelSmall.copy(fontFamily = TJ)
+    )
+}
 
-var P by mutableStateOf(DARK)
+// ألوان الهوية: خشب غامق + شرائح جذع + ماء
+val BG = Color(0xFF3E2616)   // خشب الخلفية (احتياطي للهواتف القديمة)
+val CR = Color(0xFFF1DCC0)   // نص كريمي فوق الخشب الغامق
+val DK = Color(0xFF2A160A)   // نص غامق فوق الشرائح
+val DM = Color(0xFF5A3A22)   // نص باهت فوق الشرائح
+val IC = Color(0xFF4A2A12)   // رموز فوق الشرائح
+val AC = Color(0xFF3F8FD0)   // أزرق الماء
+val RD = Color(0xFFEF6B5B)   // الإزالة
+val WA = Color(0xFFA87A4E)   // شريحة: قسم غير محدد
+val WB = Color(0xFFC08A58)   // شريحة: قسم محدد / صف القائمة
+val WC = Color(0xFFD9AE7E)   // شريحة: المقطع الذي يعمل الآن
 
 fun tm(x: Int) = "%d:%02d".format(Locale.ROOT, x / 60, x % 60)

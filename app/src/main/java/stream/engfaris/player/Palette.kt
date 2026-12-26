@@ -28,16 +28,18 @@ val TY = Typography().let { d ->
     )
 }
 
-// ألوان الهوية: خشب غامق + شرائح جذع + ماء
-val BG = Color(0xFF3E2616)   // خشب الخلفية (احتياطي للهواتف القديمة)
-val CR = Color(0xFFF1DCC0)   // نص كريمي فوق الخشب الغامق
-val DK = Color(0xFF2A160A)   // نص غامق فوق الشرائح
-val DM = Color(0xFF5A3A22)   // نص باهت فوق الشرائح
-val IC = Color(0xFF4A2A12)   // رموز فوق الشرائح
-val AC = Color(0xFF3F8FD0)   // أزرق الماء
-val RD = Color(0xFFEF6B5B)   // الإزالة
-val WA = Color(0xFFA87A4E)   // شريحة: قسم غير محدد
-val WB = Color(0xFFC08A58)   // شريحة: قسم محدد / صف القائمة
-val WC = Color(0xFFD9AE7E)   // شريحة: المقطع الذي يعمل الآن
+// ألوان ثيم ويندوز ١١
+val BG = Color(0xFF1B2230)   // الخلفية الأساسية
+val G1 = Color(0xFF4A6FA8)   // توهج أزرق في الخلفية
+val G2 = Color(0xFF7A4F9A)   // توهج بنفسجي في الخلفية
+val TX = Color.White          // النص
+val DM = Color(0x99FFFFFF)   // نص باهت
+val AC = Color(0xFF60CDFF)   // أزرق ويندوز ١١ (التحديد والزر المفعّل)
+val AD = Color(0xFF0B1A2B)   // رمز داخل الزر المفعّل
+val LB = Color(0xFF9FDCFF)   // القيمة تحت الزر
+val GL = Color(0x14FFFFFF)   // زجاج النافذة
+val GB = Color(0x24FFFFFF)   // حدود الزجاج
+val DL = Color(0xFF2B3242)   // خلفية النوافذ المنبثقة
+val RD = Color(0xFFFF99A4)   // الإزالة
 
 fun tm(x: Int) = "%d:%02d".format(Locale.ROOT, x / 60, x % 60)

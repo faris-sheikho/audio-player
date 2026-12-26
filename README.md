@@ -2,13 +2,6 @@
 
 A privacy-first Android media player built with **Kotlin**, **Jetpack Compose** and **Media3 (ExoPlayer)**.
 
-<p align="center">
-  <img src="screenshots/2-controls.jpg" width="19%" />
-  <img src="screenshots/3-ab-repeat.jpg" width="19%" />
-  <img src="screenshots/1-list.jpg" width="19%" />
-  <img src="screenshots/4-light.jpg" width="19%" />
-  <img src="screenshots/5-lockscreen.jpg" width="19%" />
-</p>
 
 ## Features
 - **Folder sections**: pick only the folders you want (Quran, songs, lessons...) — no full storage access

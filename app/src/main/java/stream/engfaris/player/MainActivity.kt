@@ -1,16 +1,13 @@
 package stream.engfaris.player
 
 import android.content.ComponentName
-import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
-import android.hardware.Sensor
-import android.hardware.SensorEvent
-import android.hardware.SensorEventListener
-import android.hardware.SensorManager
 import android.net.Uri
 import android.os.Bundle
+import android.provider.DocumentsContract
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -19,7 +16,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -34,8 +34,8 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
@@ -43,6 +43,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
@@ -70,21 +73,11 @@ import androidx.media3.session.SessionToken
 import androidx.media3.ui.PlayerView
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.delay
-import kotlin.math.atan2
 
+@OptIn(ExperimentalFoundationApi::class)
 class MainActivity : ComponentActivity() {
     private var fu: ListenableFuture<MediaController>? = null
     private var ctl by mutableStateOf<MediaController?>(null)
-
-    // حساس التسارع لميلان الماء: يعمل فقط والتطبيق ظاهر
-    private var sm: SensorManager? = null
-    private val sl = object : SensorEventListener {
-        override fun onSensorChanged(e: SensorEvent) {
-            val a = Math.toDegrees(atan2(e.values[0].toDouble(), e.values[1].toDouble())).toFloat()
-            TILT.floatValue += (a.coerceIn(-35f, 35f) - TILT.floatValue) * 0.15f
-        }
-        override fun onAccuracyChanged(s: Sensor?, a: Int) {}
-    }
 
     private fun lst(u: Uri?): List<DocumentFile> = runCatching {
         u?.let { DocumentFile.fromTreeUri(this, it) }
@@ -105,7 +98,6 @@ class MainActivity : ComponentActivity() {
         val tr = android.graphics.Color.TRANSPARENT
         enableEdgeToEdge(SystemBarStyle.dark(tr), SystemBarStyle.dark(tr))
         super.onCreate(s)
-        sm = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
         val sp = getSharedPreferences("p", MODE_PRIVATE)
         val s0 = sp.getString("fs", null) ?: sp.getString("f", null) ?: ""
 
@@ -116,7 +108,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             MaterialTheme(
-                colorScheme = darkColorScheme(primary = AC, background = BG, surface = Color(0xFF2A1A0E)),
+                colorScheme = darkColorScheme(primary = AC, background = BG, surface = DL),
                 typography = TY
             ) {
               CompositionLocalProvider(LocalTextStyle provides TextStyle(fontFamily = TJ)) {
@@ -124,6 +116,12 @@ class MainActivity : ComponentActivity() {
                 var f by remember { mutableStateOf(fs.firstOrNull()) }
                 var fav by remember { mutableStateOf(false) }
                 var fv by remember { mutableStateOf(sp.getStringSet("fv", emptySet())?.toSet() ?: emptySet()) }
+                var hd by remember { mutableStateOf(sp.getStringSet("hd", emptySet())?.toSet() ?: emptySet()) }
+                var rv by remember { mutableStateOf(0) }
+                var mn by remember { mutableStateOf<Uri?>(null) }
+                var rn by remember { mutableStateOf<DocumentFile?>(null) }
+                var rt by remember { mutableStateOf("") }
+                var dl by remember { mutableStateOf<DocumentFile?>(null) }
                 var pf by remember { mutableStateOf<Uri?>(null) }
                 var v by remember { mutableStateOf<Uri?>(null) }
                 var nm by remember { mutableStateOf("") }
@@ -161,6 +159,24 @@ class MainActivity : ComponentActivity() {
                 fun save(n: List<Uri>) {
                     fs = n
                     sp.edit().putString("fs", n.joinToString("\n")).apply()
+                }
+
+                fun hide(n: Set<String>) {
+                    hd = n
+                    sp.edit().putStringSet("hd", HashSet(n)).apply()
+                }
+
+                fun setFav(n: Set<String>) {
+                    fv = n
+                    sp.edit().putStringSet("fv", HashSet(n)).apply()
+                }
+
+                fun noPerm() {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "لا يوجد إذن تعديل لهذا المجلد. أزله ثم أضفه من جديد",
+                        Toast.LENGTH_LONG
+                    ).show()
                 }
 
                 fun tf() {
@@ -263,7 +279,13 @@ class MainActivity : ComponentActivity() {
 
                 val p = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { d ->
                     if (d != null) {
-                        contentResolver.takePersistableUriPermission(d, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        runCatching {
+                            contentResolver.takePersistableUriPermission(
+                                d, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                            )
+                        }.onFailure {
+                            contentResolver.takePersistableUriPermission(d, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
                         if (d !in fs) save(fs + d)
                         f = d
                         fav = false
@@ -276,16 +298,17 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                val q = remember(f, fav, fv) { if (fav) favs(fv) else lst(f) }
+                val raw = remember(f, fav, fv, rv) { if (fav) favs(fv) else lst(f) }
+                val q = raw.filter { it.uri.toString() !in hd }
                 val qf = if (sq.isBlank()) q else q.filter { it.name?.contains(sq, ignoreCase = true) == true }
                 val fn = if (fav) "المفضلة" else ns.getOrNull(fs.indexOf(f)) ?: ""
 
                 val tfc = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = CR, unfocusedTextColor = CR,
-                    focusedBorderColor = CR, unfocusedBorderColor = CR.copy(alpha = 0.5f),
-                    focusedLabelColor = CR, unfocusedLabelColor = CR.copy(alpha = 0.7f),
-                    focusedPlaceholderColor = CR.copy(alpha = 0.6f), unfocusedPlaceholderColor = CR.copy(alpha = 0.6f),
-                    cursorColor = CR
+                    focusedTextColor = TX, unfocusedTextColor = TX,
+                    focusedBorderColor = AC, unfocusedBorderColor = GB,
+                    focusedLabelColor = AC, unfocusedLabelColor = DM,
+                    focusedPlaceholderColor = DM, unfocusedPlaceholderColor = DM,
+                    cursorColor = AC
                 )
 
                 LaunchedEffect(c, rp) { c?.repeatMode = RPM[rp] }
@@ -387,15 +410,86 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                // نافذة إعادة التسمية: تغيّر اسم الملف نفسه في الهاتف
+                rn?.let { x ->
+                    val ext = x.name?.substringAfterLast('.', "")?.let { if (it.isEmpty()) "" else ".$it" } ?: ""
+                    AlertDialog(
+                        onDismissRequest = { rn = null },
+                        containerColor = DL,
+                        title = { Text("إعادة التسمية", color = TX) },
+                        text = {
+                            OutlinedTextField(
+                                value = rt,
+                                onValueChange = { rt = it },
+                                singleLine = true,
+                                colors = tfc,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                val nn = rt.trim()
+                                if (nn.isNotEmpty()) {
+                                    val old = x.uri
+                                    val nu = runCatching {
+                                        DocumentsContract.renameDocument(contentResolver, old, nn + ext)
+                                    }.getOrNull()
+                                    if (nu == null) noPerm() else {
+                                        val o = old.toString()
+                                        if (o in fv) setFav(fv - o + nu.toString())
+                                        if (o in hd) hide(hd - o)
+                                        rv++
+                                    }
+                                }
+                                rn = null
+                            }) { Text("حفظ", color = AC) }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { rn = null }) { Text("إلغاء", color = TX) }
+                        }
+                    )
+                }
+
+                // تأكيد الحذف من الهاتف (لا يمكن التراجع)
+                dl?.let { x ->
+                    AlertDialog(
+                        onDismissRequest = { dl = null },
+                        containerColor = DL,
+                        title = { Text("حذف من الهاتف", color = TX) },
+                        text = {
+                            Text(
+                                "سيُحذف «${x.name?.substringBeforeLast('.') ?: ""}» من هاتفك نهائيًا.\nلا يمكن التراجع عن هذا.",
+                                color = DM
+                            )
+                        },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                if (x.uri == v) close()
+                                val ok = runCatching { DocumentsContract.deleteDocument(contentResolver, x.uri) }.getOrDefault(false)
+                                if (!ok) noPerm() else {
+                                    val o = x.uri.toString()
+                                    if (o in fv) setFav(fv - o)
+                                    if (o in hd) hide(hd - o)
+                                    rv++
+                                }
+                                dl = null
+                            }) { Text("حذف", color = RD) }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { dl = null }) { Text("إلغاء", color = TX) }
+                        }
+                    )
+                }
+
                 if (cf) {
                     AlertDialog(
                         onDismissRequest = { cf = false },
-                        containerColor = Color(0xFF2A1A0E),
-                        title = { Text("إزالة المجلد", color = CR) },
+                        containerColor = DL,
+                        title = { Text("إزالة المجلد", color = TX) },
                         text = {
                             Text(
                                 "هل أنت متأكد من إزالة مجلد «$fn» من التطبيق؟\nالملفات نفسها لن تُحذف من هاتفك.",
-                                color = CR.copy(alpha = 0.75f)
+                                color = DM
                             )
                         },
                         confirmButton = {
@@ -404,8 +498,12 @@ class MainActivity : ComponentActivity() {
                                 if (x != null) {
                                     runCatching {
                                         contentResolver.releasePersistableUriPermission(
-                                            x, Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                            x, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                                         )
+                                    }.onFailure {
+                                        runCatching {
+                                            contentResolver.releasePersistableUriPermission(x, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
                                     }
                                     save(fs - x)
                                     f = fs.firstOrNull()
@@ -414,7 +512,7 @@ class MainActivity : ComponentActivity() {
                             }) { Text("إزالة", color = RD) }
                         },
                         dismissButton = {
-                            TextButton(onClick = { cf = false }) { Text("إلغاء", color = CR) }
+                            TextButton(onClick = { cf = false }) { Text("إلغاء", color = TX) }
                         }
                     )
                 }
@@ -436,7 +534,7 @@ class MainActivity : ComponentActivity() {
                                 verticalArrangement = Arrangement.Center,
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                Glyph(G_NOTE, CR, Modifier.size(48.dp), w = 1.6f)
+                                Glyph(I_NOTE, TX.copy(alpha = 0.85f), Modifier.size(48.dp))
                                 Spacer(Modifier.height(8.dp))
                                 Text(
                                     nm,
@@ -532,38 +630,33 @@ class MainActivity : ComponentActivity() {
                                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Ctl("\u23EE\uFE0E") { go(-1); ti++ }
+                                        Ctl("", icon = I_PREV) { go(-1); ti++ }
                                         Ctl("-$st") { sb(-st); ti++ }
-                                        Ctl(if (pg) "\u23F8\uFE0E" else "\u25B6\uFE0E", true) {
+                                        Ctl("", true, if (pg) I_PAUSE else I_PLAY) {
                                             ctl?.let { x -> if (x.isPlaying) x.pause() else x.play() }
                                             ti++
                                         }
                                         Ctl("+$st") { sb(st); ti++ }
-                                        Ctl("\u23ED\uFE0E") { go(1); ti++ }
+                                        Ctl("", icon = I_NEXT) { go(1); ti++ }
                                     }
                                     Row(
                                         Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(tm(pos / 1000), color = Color.White, fontSize = 11.sp)
-                                        Slider(
-                                            value = pos.toFloat().coerceIn(0f, dur.coerceAtLeast(1).toFloat()),
-                                            onValueChange = {
+                                        Seek(
+                                            pos.toFloat(),
+                                            dur.toFloat(),
+                                            Modifier.weight(1f).padding(horizontal = 10.dp),
+                                            onMove = {
                                                 dg = true
                                                 pos = it.toInt()
                                                 ti++
                                             },
-                                            onValueChangeFinished = {
+                                            onDone = {
                                                 ctl?.seekTo(pos.toLong())
                                                 dg = false
-                                            },
-                                            valueRange = 0f..dur.coerceAtLeast(1).toFloat(),
-                                            colors = SliderDefaults.colors(
-                                                thumbColor = AC,
-                                                activeTrackColor = AC,
-                                                inactiveTrackColor = Color.White.copy(alpha = 0.3f)
-                                            ),
-                                            modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
+                                            }
                                         )
                                         Text(tm(dur / 1000), color = Color.White, fontSize = 11.sp)
                                     }
@@ -579,79 +672,60 @@ class MainActivity : ComponentActivity() {
                     Column(
                         Modifier
                             .fillMaxSize()
-                            .woodBg()
+                            .w11Bg()
                             .systemBarsPadding()
-                            .padding(horizontal = 14.dp)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        // ١) الأقسام: المجلدات + المفضلة، ثم إضافة وإزالة
-                        Row(
-                            Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
-                                fs.forEachIndexed { i, u ->
-                                    Tab(ns[i], u == f && !fav, i + 1f) { f = u; fav = false; sq = "" }
+                        // ١) نافذة الأقسام: المجلدات + المفضلة، ثم إضافة وإزالة
+                        Win(null) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
+                                    fs.forEachIndexed { i, u ->
+                                        Tab(ns[i], u == f && !fav) { f = u; fav = false; sq = "" }
+                                    }
+                                    Tab("مفضلة", fav) { fav = true; sq = "" }
                                 }
-                                Tab("مفضلة", fav, 9f) { fav = true; sq = "" }
-                            }
-                            Glyph(
-                                G_PLUS, CR,
-                                Modifier.padding(start = 6.dp).size(38.dp).clip(CircleShape)
-                                    .clickable { p.launch(null) }.padding(8.dp)
-                            )
-                            if (f != null && !fav) {
-                                Glyph(
-                                    G_DEL, RD,
-                                    Modifier.size(38.dp).clip(CircleShape)
-                                        .clickable { cf = true }.padding(8.dp),
-                                    w = 1.8f
-                                )
+                                IconBtn(I_ADD, sz = 30) { p.launch(null) }
+                                if (f != null && !fav) IconBtn(I_DEL, RD, 30) { cf = true }
                             }
                         }
 
+                        // متابعة آخر مقطع
                         if (v == null && lv != null) {
                             Row(
-                                Modifier.fillMaxWidth().padding(vertical = 4.dp)
-                                    .slab(WB, 21f, bw = 5.dp)
-                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                Modifier.fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(GL)
+                                    .border(1.dp, GB, RoundedCornerShape(10.dp))
+                                    .clickable { resume() }
+                                    .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                Glyph(I_PLAY, AC, Modifier.size(16.dp))
+                                Spacer(Modifier.width(10.dp))
                                 Text(
                                     "تابع: $lnm",
-                                    color = DK,
+                                    color = TX,
                                     fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(CircleShape)
-                                        .clickable { resume() }
-                                        .padding(8.dp)
+                                    modifier = Modifier.weight(1f)
                                 )
                                 Text(tm(lps / 1000), color = DM, fontSize = 12.sp)
-                                Text(
-                                    "✕",
-                                    color = DM,
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .clickable {
-                                            lv = null
-                                            sp.edit().remove("lv").apply()
-                                        }
-                                        .padding(8.dp)
-                                )
+                                IconBtn(I_X, DM) {
+                                    lv = null
+                                    sp.edit().remove("lv").apply()
+                                }
                             }
-                            Spacer(Modifier.height(6.dp))
                         }
 
-                        // ٢) شاشة العرض داخل إطار لحاء
+                        // ٢) نافذة شاشة العرض
                         if (v != null) {
-                            Box(
-                                Modifier.fillMaxWidth()
-                                    .slab(seed = 31f, bw = 8.dp, rad = 12.dp, inner = false)
-                                    .padding(8.dp)
-                            ) {
+                            Win(nm.ifBlank { "شاشة العرض" }, actions = {
+                                IconBtn(I_FULL, sz = 32) { full(true) }
+                                IconBtn(I_X, sz = 32) { close() }
+                            }) {
                                 Plr(
                                     Modifier
                                         .fillMaxWidth()
@@ -659,204 +733,237 @@ class MainActivity : ComponentActivity() {
                                         .clip(RoundedCornerShape(6.dp))
                                 )
                             }
-                            Spacer(Modifier.height(6.dp))
                         }
 
-                        // ٣) شريط الخيارات: أزرار الماء
-                        Row(
-                            Modifier.fillMaxWidth().padding(top = 4.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            WaterBtn(S_REP, rp != 0, listOf("", "1", "∞")[rp], i = 0) {
-                                rp = (rp + 1) % 3
-                                sp.edit().putInt("rp", rp).apply()
-                            }
-                            WaterBtn(S_TMR, k > 0 || o, if (k > 0) tm(k) else "", i = 1) {
-                                if (k > 0) {
-                                    k = 0
-                                    ctl?.volume = 1f
-                                } else o = !o
-                            }
-                            WaterBtn(
-                                S_AB, a != null,
-                                when {
-                                    a != null && b != null -> "A-B"
-                                    a != null -> "A"
-                                    else -> ""
-                                },
-                                i = 2
+                        // ٣) نافذة الخيارات: أزرار مربعة
+                        Win(null) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                val m = ctl
-                                if (m != null && v != null) {
-                                    val ax = a
+                                SqBtn(if (rp == 1) I_REP1 else I_REP, rp != 0, listOf("", "المقطع", "الكل")[rp]) {
+                                    rp = (rp + 1) % 3
+                                    sp.edit().putInt("rp", rp).apply()
+                                }
+                                SqBtn(I_TMR, k > 0 || o, if (k > 0) tm(k) else "") {
+                                    if (k > 0) {
+                                        k = 0
+                                        ctl?.volume = 1f
+                                    } else o = !o
+                                }
+                                SqBtn(
+                                    I_AB, a != null,
                                     when {
-                                        ax == null -> { a = m.currentPosition.toInt(); b = null; cn = 0 }
-                                        b == null -> if (m.currentPosition > ax) { b = m.currentPosition.toInt(); cn = 0 }
-                                        else -> { a = null; b = null; cn = 0 }
+                                        a != null && b != null -> "A-B"
+                                        a != null -> "A"
+                                        else -> ""
+                                    }
+                                ) {
+                                    // ضغطة ١: A، ضغطة ٢: B، ضغطة ٣: إلغاء
+                                    val m = ctl
+                                    if (m != null && v != null) {
+                                        val x = m.currentPosition.toInt()
+                                        val ax = a
+                                        if (ax == null) {
+                                            a = x
+                                            b = null
+                                        } else if (b == null && x > ax + 300) {
+                                            b = x
+                                        } else {
+                                            a = null
+                                            b = null
+                                        }
+                                        cn = 0
+                                    }
+                                }
+                                SqBtn(
+                                    I_MEM, nx != 0,
+                                    when {
+                                        nx == 0 -> ""
+                                        a != null && b != null -> "${cn + 1}/$nx"
+                                        else -> "×$nx"
+                                    }
+                                ) {
+                                    nx = CNT[(CNT.indexOf(nx) + 1) % CNT.size]
+                                    cn = 0
+                                }
+                                SqBtn(
+                                    I_SPD, spd != 1f,
+                                    if (spd != 1f) SPN[SPD.indexOf(spd).coerceAtLeast(0)] else ""
+                                ) {
+                                    spd = SPD[(SPD.indexOf(spd) + 1) % SPD.size]
+                                    sp.edit().putFloat("spd", spd).apply()
+                                }
+                                val isF = v?.toString()?.let { it in fv } == true
+                                SqBtn(if (isF) I_FAVF else I_FAV, isF) { tf() }
+                            }
+
+                            // اختيار مدة المؤقت
+                            if (o && k == 0) {
+                                Row(Modifier.padding(top = 4.dp).horizontalScroll(rememberScrollState())) {
+                                    listOf(15, 30, 60, 90).forEach { m ->
+                                        Tab("$m د", false) { k = m * 60; o = false }
+                                    }
+                                }
+                                Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    OutlinedTextField(
+                                        value = t,
+                                        onValueChange = { t = it.filter { ch -> ch.isDigit() } },
+                                        label = { Text("مدة أخرى بالدقائق") },
+                                        singleLine = true,
+                                        colors = tfc,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Tab("ابدأ", true) {
+                                        k = (t.toIntOrNull() ?: 0) * 60
+                                        o = false
                                     }
                                 }
                             }
-                            WaterBtn(
-                                S_MEM, nx != 0,
-                                when {
-                                    nx == 0 -> ""
-                                    a != null && b != null -> "${cn + 1}/$nx"
-                                    else -> "×$nx"
-                                },
-                                i = 3
-                            ) {
-                                nx = CNT[(CNT.indexOf(nx) + 1) % CNT.size]
-                                cn = 0
-                            }
-                            WaterBtn(
-                                S_SPD, spd != 1f,
-                                if (spd != 1f) SPN[SPD.indexOf(spd).coerceAtLeast(0)] else "",
-                                i = 4
-                            ) {
-                                spd = SPD[(SPD.indexOf(spd) + 1) % SPD.size]
-                                sp.edit().putFloat("spd", spd).apply()
-                            }
-                            val isF = v?.toString()?.let { it in fv } == true
-                            WaterBtn(S_FAV, isF, "", filled = isF, i = 5) { tf() }
                         }
 
-                        // اختيار مدة المؤقت
-                        if (o && k == 0) {
-                            Row(Modifier.padding(top = 4.dp).horizontalScroll(rememberScrollState())) {
-                                listOf(15, 30, 60, 90).forEachIndexed { j, m ->
-                                    Tab("$m د", false, 40f + j) { k = m * 60; o = false }
-                                }
-                            }
-                            Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                OutlinedTextField(
-                                    value = t,
-                                    onValueChange = { t = it.filter { ch -> ch.isDigit() } },
-                                    label = { Text("مدة أخرى بالدقائق") },
-                                    singleLine = true,
-                                    colors = tfc,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Tab("ابدأ", true, 50f) {
-                                    k = (t.toIntOrNull() ?: 0) * 60
-                                    o = false
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(6.dp))
-
-                        // ٤) قائمة الملفات
+                        // ٤) نافذة الملفات
                         if (f != null || fav) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    fn,
-                                    color = CR,
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Text(
-                                    if (sq.isBlank()) "${q.size} ملف" else "${qf.size} من ${q.size}",
-                                    color = CR.copy(alpha = 0.65f),
-                                    fontSize = 12.sp
-                                )
-                                Glyph(
-                                    G_FIND, CR,
-                                    Modifier.padding(start = 4.dp).size(36.dp).clip(CircleShape)
-                                        .clickable {
-                                            so = !so
-                                            if (!so) sq = ""
-                                        }
-                                        .padding(8.dp)
-                                )
-                            }
-                            if (so) {
-                                OutlinedTextField(
-                                    value = sq,
-                                    onValueChange = { sq = it },
-                                    placeholder = { Text("ابحث باسم المقطع") },
-                                    singleLine = true,
-                                    colors = tfc,
-                                    trailingIcon = {
-                                        Text(
-                                            "✕",
-                                            color = CR,
-                                            modifier = Modifier
-                                                .clip(CircleShape)
-                                                .clickable { sq = ""; so = false }
-                                                .padding(8.dp)
-                                        )
-                                    },
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
-                                )
-                            }
-                            if (fav && q.isEmpty()) {
-                                Text(
-                                    "شغّل مقطعًا ثم اضغط زر القلب ليُضاف هنا",
-                                    color = CR.copy(alpha = 0.75f),
-                                    modifier = Modifier.padding(top = 12.dp)
-                                )
-                            }
-                            LazyColumn(
+                            val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+                            Win(
+                                if (sq.isBlank()) "$fn — ${q.size} ملف" else "$fn — ${qf.size} من ${q.size}",
                                 Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                contentPadding = PaddingValues(top = 6.dp, bottom = 10.dp)
+                                actions = {
+                                    IconBtn(I_FIND, sz = 32) {
+                                        so = !so
+                                        if (!so) sq = ""
+                                    }
+                                }
                             ) {
-                                itemsIndexed(qf) { j, x ->
-                                    val on = x.uri == v
-                                    val isA = x.type?.startsWith("audio/") == true
-                                    Row(
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .slab(if (on) WC else WB, 60f + j)
-                                            .clickable { startL(q, q.indexOf(x)) }
-                                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Glyph(
-                                            if (isA) G_NOTE else G_PLAY, IC,
-                                            Modifier.size(18.dp),
-                                            filled = !isA
-                                        )
-                                        Spacer(Modifier.width(10.dp))
-                                        Text(
-                                            x.name?.substringBeforeLast('.') ?: "",
-                                            color = DK,
-                                            fontSize = 14.sp,
-                                            fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f)
-                                        )
+                                if (so) {
+                                    OutlinedTextField(
+                                        value = sq,
+                                        onValueChange = { sq = it },
+                                        placeholder = { Text("ابحث باسم المقطع") },
+                                        singleLine = true,
+                                        colors = tfc,
+                                        trailingIcon = { IconBtn(I_X, DM) { sq = ""; so = false } },
+                                        modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)
+                                    )
+                                }
+                                if (fav && q.isEmpty()) {
+                                    Text(
+                                        "شغّل مقطعًا ثم اضغط زر القلب ليُضاف هنا",
+                                        color = DM,
+                                        fontSize = 13.sp,
+                                        modifier = Modifier.padding(8.dp)
+                                    )
+                                }
+                                LazyColumn(
+                                    Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    itemsIndexed(qf) { _, x ->
+                                        val on = x.uri == v
+                                        val isA = x.type?.startsWith("audio/") == true
+                                        Row(
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(if (on) Color(0x1AFFFFFF) else Color.Transparent)
+                                                .drawBehind {
+                                                    if (on) {
+                                                        val w = 3.dp.toPx()
+                                                        val h = size.height * 0.5f
+                                                        drawRect(
+                                                            AC,
+                                                            Offset(if (rtl) size.width - w else 0f, (size.height - h) / 2),
+                                                            Size(w, h)
+                                                        )
+                                                    }
+                                                }
+                                                .combinedClickable(
+                                                    onClick = { startL(q, q.indexOf(x)) },
+                                                    onLongClick = { mn = x.uri }
+                                                )
+                                                .padding(start = 12.dp, top = 4.dp, bottom = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Glyph(if (isA) I_NOTE else I_PLAY, AC, Modifier.size(16.dp))
+                                            Spacer(Modifier.width(10.dp))
+                                            Text(
+                                                x.name?.substringBeforeLast('.') ?: "",
+                                                color = TX,
+                                                fontSize = 14.sp,
+                                                fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            // قائمة الخيارات: ثلاث نقاط أو ضغط مطوّل
+                                            Box {
+                                                IconBtn(I_MORE, DM, 36) { mn = x.uri }
+                                                DropdownMenu(
+                                                    expanded = mn == x.uri,
+                                                    onDismissRequest = { mn = null },
+                                                    modifier = Modifier.background(DL)
+                                                ) {
+                                                    DropdownMenuItem(
+                                                        text = { Text("إعادة التسمية", color = TX) },
+                                                        onClick = {
+                                                            mn = null
+                                                            rt = x.name?.substringBeforeLast('.') ?: ""
+                                                            rn = x
+                                                        }
+                                                    )
+                                                    DropdownMenuItem(
+                                                        text = { Text("إخفاء من القائمة", color = TX) },
+                                                        onClick = {
+                                                            mn = null
+                                                            hide(hd + x.uri.toString())
+                                                        }
+                                                    )
+                                                    DropdownMenuItem(
+                                                        text = { Text("حذف من الهاتف", color = RD) },
+                                                        onClick = {
+                                                            mn = null
+                                                            dl = x
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    // إرجاع المقاطع المخفية في هذا القسم
+                                    val hn = raw.size - q.size
+                                    if (hn > 0) {
+                                        item {
+                                            Text(
+                                                "إظهار المخفية ($hn)",
+                                                color = AC,
+                                                fontSize = 13.sp,
+                                                modifier = Modifier
+                                                    .padding(top = 6.dp)
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .clickable { hide(hd - raw.map { it.uri.toString() }.toSet()) }
+                                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
                         } else {
-                            Text(
-                                "اضغط زر «+» في الأعلى واختر مجلدًا فيه فيديوهات أو صوتيات",
-                                color = CR.copy(alpha = 0.8f)
-                            )
+                            Win("ابدأ") {
+                                Text(
+                                    "اضغط زر «+» في نافذة الأقسام واختر مجلدًا فيه فيديوهات أو صوتيات",
+                                    color = DM,
+                                    fontSize = 13.sp,
+                                    modifier = Modifier.padding(4.dp)
+                                )
+                            }
                         }
                     }
                 }
               }
             }
         }
-    }
-
-    override fun onResume() {
-        super.onResume()
-        sm?.let { m ->
-            m.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { m.registerListener(sl, it, SensorManager.SENSOR_DELAY_UI) }
-        }
-    }
-
-    override fun onPause() {
-        sm?.unregisterListener(sl)
-        super.onPause()
     }
 
     override fun onDestroy() {
